@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>视频广告体验优化 Demo</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      background: #0f0f13;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      color: #fff;
+    }
+
+    .page-title {
+      font-size: 14px;
+      color: #666;
+      letter-spacing: 2px;
+      margin-bottom: 24px;
+    }
+
+    /* ---- 播放器 ---- */
+    .player-wrapper {
+      width: 720px;
+      max-width: 95vw;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 24px 80px rgba(0,0,0,0.7);
+      background: #000;
+    }
+
+    /* ---- 视频区 ---- */
+    .video-area {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #111;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      position: relative;
+      user-select: none;
+      transition: background 0.4s;
+    }
+
+    .video-area.idle { cursor: pointer; }
+    .video-area.phase-video { background: #0a0e14; }
+    .video-area.phase-ad    { background: #130d00; }
+    .video-area.phase-done  { background: #0a0e14; }
+
+    /* 广告角标 */
+    .ad-badge {
+      display: none;
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      background: #f4a623;
+      color: #000;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      padding: 3px 10px;
+      border-radius: 4px;
+    }
+    .phase-ad .ad-badge { display: block; }
+
+    /* 状态主文字 */
+    .status-main {
+      font-size: 22px;
+      font-weight: 600;
+      color: #e0e0e0;
+      letter-spacing: 1px;
+    }
+    .phase-ad .status-main { color: #f4a623; }
+
+    .status-sub {
+      font-size: 13px;
+      color: #444;
+    }
+
+    /* 播放图标（idle时显示） */
+    .play-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.12);
+      border: 2px solid rgba(255,255,255,0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.2s, transform 0.2s;
+    }
+    .video-area:hover .play-icon { background: rgba(255,255,255,0.22); transform: scale(1.08); }
+    .play-icon svg { width: 26px; height: 26px; fill: #fff; margin-left: 4px; }
+
+    /* 结束按钮 */
+    .replay-btn {
+      display: none;
+      margin-top: 8px;
+      padding: 9px 24px;
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 20px;
+      color: #ccc;
+      font-size: 13px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background 0.2s;
+    }
+    .replay-btn:hover { background: rgba(255,255,255,0.18); }
+
+    /* ---- 进度条区 ---- */
+    .controls-bar {
+      height: 48px;
+      background: #1a1a1a;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 0 16px;
+      gap: 6px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 3px;
+      background: #2a2a2a;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 2px;
+      background: #e0e0e0;
+      transition: width 0.9s linear, background 0.4s;
+    }
+    .progress-fill.ad  { background: #f4a623; }
+    .progress-fill.video { background: #4fc3f7; }
+
+    .controls-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .phase-label {
+      font-size: 11px;
+      color: #444;
+    }
+
+    .time-label {
+      font-size: 11px;
+      color: #444;
+    }
+
+    /* ---- 遮罩 + 弹窗 ---- */
+    .overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.65);
+      backdrop-filter: blur(4px);
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+    }
+    .overlay.active { display: flex; }
+
+    .modal {
+      background: #1c1c24;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 20px;
+      padding: 40px 36px 32px;
+      width: 440px;
+      max-width: 92vw;
+      box-shadow: 0 32px 80px rgba(0,0,0,0.6);
+      animation: modalIn 0.25s cubic-bezier(0.34,1.3,0.64,1);
+      position: relative;
+    }
+    @keyframes modalIn {
+      from { opacity:0; transform: translateY(16px) scale(0.96); }
+      to   { opacity:1; transform: translateY(0)    scale(1);    }
+    }
+
+    .modal-close {
+      position: absolute; top:16px; right:16px;
+      width:28px; height:28px;
+      border:none; background:transparent;
+      color:#555; font-size:20px; line-height:28px;
+      text-align:center; cursor:pointer; border-radius:50%;
+      transition: background 0.15s, color 0.15s;
+    }
+    .modal-close:hover { background: rgba(255,255,255,0.08); color:#ccc; }
+
+    .modal-header { margin-bottom: 28px; }
+
+    .modal-tag {
+      display: inline-block;
+      font-size:11px; font-weight:600; letter-spacing:1.5px;
+      color:#f4a623; background:rgba(244,166,35,0.12);
+      padding:3px 10px; border-radius:20px; margin-bottom:12px;
+    }
+
+    .modal-title { font-size:19px; font-weight:600; color:#f0f0f0; line-height:1.5; }
+
+    .option-list { display:flex; flex-direction:column; gap:12px; margin-bottom:24px; }
+
+    .option-btn {
+      display:flex; align-items:center; gap:14px;
+      width:100%; padding:16px 18px;
+      background: rgba(255,255,255,0.04);
+      border: 1.5px solid rgba(255,255,255,0.08);
+      border-radius:12px; color:#ddd;
+      font-size:15px; font-weight:500;
+      cursor:pointer; text-align:left;
+      transition: background 0.18s, border-color 0.18s, transform 0.15s;
+      font-family:inherit;
+    }
+    .option-btn:hover { background:rgba(255,255,255,0.09); border-color:rgba(255,255,255,0.22); transform:translateX(3px); }
+    .option-btn:active { transform:translateX(1px) scale(0.99); }
+
+    .option-btn.recommended {
+      border-color: rgba(244,166,35,0.4);
+      background: rgba(244,166,35,0.07);
+    }
+    .option-btn.recommended .badge {
+      font-size:10px; font-weight:700; letter-spacing:0.5px;
+      color:#f4a623; background:rgba(244,166,35,0.18);
+      padding:2px 8px; border-radius:20px; white-space:nowrap;
+    }
+
+    .option-icon { font-size:22px; flex-shrink:0; width:28px; text-align:center; }
+    .option-text { flex:1; }
+    .option-name { display:block; font-size:15px; color:#e8e8e8; }
+    .option-desc { display:block; font-size:12px; color:#666; margin-top:2px; font-weight:400; }
+
+    .ai-tip { display:flex; align-items:center; gap:7px; font-size:12.5px; color:#555; }
+    .ai-tip strong { color:#f4a623; font-weight:600; }
+
+    /* ---- 模式标签 ---- */
+    .mode-badge {
+      height: 26px;
+      margin-bottom: 16px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      padding: 4px 14px;
+      border-radius: 20px;
+      display: inline-block;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .mode-badge.visible { opacity: 1; }
+    .mode-badge.legacy {
+      color: #f87171;
+      background: rgba(248, 113, 113, 0.1);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+    }
+    .mode-badge.updated {
+      color: #4ade80;
+      background: rgba(74, 222, 128, 0.1);
+      border: 1px solid rgba(74, 222, 128, 0.3);
+    }
+
+    /* ---- 改造前按钮 ---- */
+    .btn-row {
+      margin-top: 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .legacy-btn {
+      padding: 10px 22px;
+      background: rgba(248, 113, 113, 0.07);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+      border-radius: 8px;
+      color: #f87171;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .legacy-btn:hover {
+      background: rgba(248, 113, 113, 0.14);
+      border-color: rgba(248, 113, 113, 0.55);
+    }
+
+    .btn-hint {
+      font-size: 12px;
+      color: #444;
+    }
+
+    /* 改造前广告阶段：红色调 */
+    .video-area.phase-ad.legacy-mode { background: #1a0808; }
+    .video-area.phase-ad.legacy-mode .ad-badge {
+      background: #ef4444;
+      animation: badgeFlash 0.4s ease;
+    }
+    @keyframes badgeFlash {
+      0%   { transform: scale(1.4); }
+      100% { transform: scale(1);   }
+    }
+    .progress-fill.ad.legacy-mode { background: #ef4444; }
+  </style>
+</head>
+<body>
+
+  <p class="page-title">视频广告体验优化 Demo</p>
+
+  <!-- 当前模式标签 -->
+  <div id="modeBadge" class="mode-badge"></div>
+
+  <div class="player-wrapper">
+    <!-- 视频区 -->
+    <div class="video-area idle" id="videoArea" onclick="handleVideoClick()">
+      <!-- 广告角标 -->
+      <div class="ad-badge" id="adBadge">广告</div>
+
+      <!-- idle状态：播放图标 -->
+      <div class="play-icon" id="playIcon">
+        <svg viewBox="0 0 24 24"><polygon points="5,3 19,12 5,21"/></svg>
+      </div>
+
+      <!-- 状态主文字（播放中显示） -->
+      <div class="status-main" id="statusMain" style="display:none"></div>
+      <div class="status-sub"  id="statusSub"  style="display:none"></div>
+
+      <!-- 结束后显示重播按钮 -->
+      <button class="replay-btn" id="replayBtn" onclick="resetPlayer()">重新播放</button>
+    </div>
+
+    <!-- 进度条 -->
+    <div class="controls-bar">
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="controls-meta">
+        <span class="phase-label" id="phaseLabel">点击视频区开始</span>
+        <span class="time-label"  id="timeLabel">00:00</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 改造前按钮行 -->
+  <div class="btn-row">
+    <button class="legacy-btn" onclick="startLegacyMode()">体验改造前广告模式</button>
+    <span class="btn-hint">↑ 无选择、随机插播 &nbsp;|&nbsp; 点击视频区 → 改造后体验</span>
+  </div>
+
+  <!-- 遮罩 + 弹窗 -->
+  <div class="overlay" id="overlay" onclick="handleOverlayClick(event)">
+    <div class="modal" id="modal">
+      <button class="modal-close" onclick="closeModal()">×</button>
+
+      <div class="modal-header">
+        <span class="modal-tag">AI 推荐</span>
+        <h2 class="modal-title">请选择你更舒服的<br>广告观看方式</h2>
+      </div>
+
+      <div class="option-list">
+        <button class="option-btn recommended" onclick="selectOption('before')">
+          <span class="option-icon">▶︎</span>
+          <span class="option-text">
+            <span class="option-name">开头一次看完广告</span>
+            <span class="option-desc">10s 广告，之后全程无打扰</span>
+          </span>
+          <span class="badge">推荐</span>
+        </button>
+
+        <button class="option-btn" onclick="selectOption('scatter')">
+          <span class="option-icon">⏱</span>
+          <span class="option-text">
+            <span class="option-name">分散插入广告</span>
+            <span class="option-desc">视频中途插入 2 次，每次 5s</span>
+          </span>
+        </button>
+
+        <button class="option-btn" onclick="selectOption('after')">
+          <span class="option-icon">🎬</span>
+          <span class="option-text">
+            <span class="option-name">结尾观看广告</span>
+            <span class="option-desc">视频结束后再看广告</span>
+          </span>
+        </button>
+      </div>
+
+      <div class="ai-tip">
+        <span>✦</span>
+        为你推荐：<strong>开头看完</strong>（可修改）
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ─── 播放序列定义 ───────────────────────────────────────
+    const SEQUENCES = {
+      before:  [{ type:'ad', dur:10 }, { type:'video', dur:10 }],
+      scatter: [{ type:'video', dur:5 }, { type:'ad', dur:5 }, { type:'video', dur:5 }, { type:'ad', dur:5 }],
+      after:   [{ type:'video', dur:10 }, { type:'ad', dur:10 }],
+    };
+
+    // ─── 状态 ───────────────────────────────────────────────
+    let isPlaying = false;
+    let currentTimer = null;
+    let legacyMode = false;   // true = 改造前模式
+
+    // ─── DOM 引用 ────────────────────────────────────────────
+    const videoArea   = document.getElementById('videoArea');
+    const playIcon    = document.getElementById('playIcon');
+    const statusMain  = document.getElementById('statusMain');
+    const statusSub   = document.getElementById('statusSub');
+    const replayBtn   = document.getElementById('replayBtn');
+    const progressFill= document.getElementById('progressFill');
+    const phaseLabel  = document.getElementById('phaseLabel');
+    const timeLabel   = document.getElementById('timeLabel');
+
+    // ─── 弹窗控制 ────────────────────────────────────────────
+    function handleVideoClick() {
+      if (!isPlaying) openModal();
+    }
+
+    function openModal() {
+      document.getElementById('overlay').classList.add('active');
+    }
+
+    function closeModal() {
+      document.getElementById('overlay').classList.remove('active');
+    }
+
+    function handleOverlayClick(e) {
+      if (e.target === document.getElementById('overlay')) closeModal();
+    }
+
+    function selectOption(type) {
+      legacyMode = false;
+      setModeBadge('updated', '当前模式：改造后');
+      closeModal();
+      startSequence(SEQUENCES[type]);
+    }
+
+    // ─── 播放引擎 ────────────────────────────────────────────
+    function startSequence(steps) {
+      isPlaying = true;
+      videoArea.onclick = null;  // 播放中禁用点击
+
+      const totalDur = steps.reduce((s, step) => s + step.dur, 0);
+      let elapsed = 0;
+
+      // 隐藏播放图标
+      playIcon.style.display = 'none';
+      statusMain.style.display = 'block';
+      statusSub.style.display  = 'block';
+      replayBtn.style.display  = 'none';
+
+      function runStep(idx) {
+        if (idx >= steps.length) {
+          showDone(totalDur);
+          return;
+        }
+
+        const step = steps[idx];
+        let remaining = step.dur;
+
+        applyPhase(step.type, remaining, elapsed, totalDur);
+
+        currentTimer = setInterval(() => {
+          remaining--;
+          elapsed++;
+          applyPhase(step.type, remaining, elapsed, totalDur);
+
+          if (remaining <= 0) {
+            clearInterval(currentTimer);
+            runStep(idx + 1);
+          }
+        }, 1000);
+      }
+
+      runStep(0);
+    }
+
+    // 更新界面到对应阶段
+    function applyPhase(type, remaining, elapsed, totalDur) {
+      // 视频区背景
+      videoArea.className = 'video-area phase-' + type;
+
+      // 进度条
+      const pct = Math.min((elapsed / totalDur) * 100, 100);
+      progressFill.style.width = pct + '%';
+      progressFill.className = 'progress-fill ' + type;
+
+      // 主文字
+      if (type === 'ad') {
+        statusMain.textContent = '广告中：' + remaining + ' 秒';
+        statusSub.textContent  = legacyMode ? '！广告突然插播，无任何提示' : '广告结束后自动继续';
+        phaseLabel.textContent = legacyMode ? '！强制插播广告' : '广告播放中';
+        if (legacyMode) {
+          videoArea.classList.add('legacy-mode');
+          progressFill.classList.add('legacy-mode');
+        }
+      } else {
+        videoArea.classList.remove('legacy-mode');
+        progressFill.classList.remove('legacy-mode');
+        statusMain.textContent = '视频播放中';
+        statusSub.textContent  = '剩余 ' + remaining + ' 秒';
+        phaseLabel.textContent = legacyMode ? '视频播放中（等待插播…）' : '视频播放中';
+      }
+
+      // 时间
+      timeLabel.textContent = fmtTime(elapsed);
+    }
+
+    // 播放完成
+    function showDone(totalDur) {
+      isPlaying = false;
+      videoArea.className = 'video-area phase-done';
+      statusMain.textContent = '播放完成';
+      statusSub.textContent  = '';
+      replayBtn.style.display = 'block';
+      progressFill.style.width = '100%';
+      progressFill.className = 'progress-fill video';
+      phaseLabel.textContent = '已结束';
+      timeLabel.textContent = fmtTime(totalDur);
+    }
+
+    // 重置
+    function resetPlayer() {
+      clearInterval(currentTimer);
+      isPlaying = false;
+      legacyMode = false;
+      videoArea.className = 'video-area idle';
+      videoArea.onclick = handleVideoClick;
+      playIcon.style.display = 'flex';
+      statusMain.style.display = 'none';
+      statusSub.style.display  = 'none';
+      replayBtn.style.display  = 'none';
+      progressFill.style.width = '0%';
+      progressFill.className = 'progress-fill';
+      phaseLabel.textContent = '点击视频区开始';
+      timeLabel.textContent  = '00:00';
+      setModeBadge('', '');
+    }
+
+    // ─── 改造前模式 ──────────────────────────────────────────
+    // 视频播放 → 3秒后无预警插入 5s 广告 → 再继续视频
+    function startLegacyMode() {
+      if (isPlaying) return;
+      legacyMode = true;
+      setModeBadge('legacy', '当前模式：改造前');
+      // 序列：5s 视频 → 5s 广告 → 5s 视频（用已有引擎驱动）
+      startSequence([
+        { type: 'video', dur: 5 },
+        { type: 'ad',    dur: 5 },
+        { type: 'video', dur: 5 },
+      ]);
+    }
+
+    // 模式标签辅助
+    function setModeBadge(cls, text) {
+      const el = document.getElementById('modeBadge');
+      el.className = 'mode-badge' + (cls ? ' ' + cls + ' visible' : '');
+      el.textContent = text;
+    }
+
+    // 格式化秒数为 mm:ss
+    function fmtTime(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return m + ':' + s;
+    }
+  </script>
+</body>
+</html>
